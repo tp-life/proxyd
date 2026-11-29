@@ -83,12 +83,19 @@ import "@fontsource/space-mono/latin-700.css";
 import "./styles.css";
 
 /**
+ * EMBEDDED 表示控制台被 dashbord 等外部面板以 iframe 内嵌（URL 带 ?embed=1）：
+ * 隐藏顶部业务大类导航，只保留当前分组的侧边栏，避免与外层面板的导航重复。
+ */
+const EMBEDDED = new URLSearchParams(window.location.search).get("embed") === "1";
+
+/**
  * mapRemotePageModule 把 RemotePage 的命名导出适配为 React.lazy 所需的默认导出结构。
  *
  * 参数说明：module 为动态加载后的 RemotePage ES 模块。
  * 返回值说明：返回 `{default: React.ComponentType}`。
  * 可能的异常/错误情况：模块缺少 RemotePage 导出时，React 渲染阶段会报告无效组件。
  */
+
 function mapRemotePageModule(module) {
   return { default: module.RemotePage };
 }
@@ -896,11 +903,11 @@ function App() {
 
   return (
     <TooltipProvider delayDuration={250}>
-      <div className={classNames("app-shell", activeView === "overview" && "dashboard-layout")}>
-      <nav className="domain-topbar" aria-label="业务大类">
+      <div className={classNames("app-shell", activeView === "overview" && "dashboard-layout", EMBEDDED && "embedded")}>
+      {!EMBEDDED && <nav className="domain-topbar" aria-label="业务大类">
         <b className="domain-brand">proxyd</b>
         {navigation.groups.map((group) => <button key={group.id} type="button" aria-current={NAV_ITEMS.find((item) => item.id === activeView)?.group === group.id ? "true" : undefined} onClick={() => { setActiveView(navigation.items.find((item) => item.group === group.id).id); setMobileOpen(false); }}>{group.label}</button>)}
-      </nav>
+      </nav>}
       {activeView !== "overview" && <Sidebar navItems={navigation.items} modules={modules} moduleBusy={moduleBusy} onToggleModule={toggleModule} activeView={activeView} connected={Boolean(overview)} mobileOpen={mobileOpen} onNavigate={setActiveView} onClose={() => setMobileOpen(false)} onPalette={() => setPaletteOpen(true)} />}
       <main className={classNames("workspace", activeView === "proxy/overview" && "overview-workspace")}>
         {activeView !== "overview" && activeView !== "proxy/overview" && <div className="mobile-only mb-3 items-center gap-2" aria-label="页面导航工具">
