@@ -16,6 +16,7 @@ import (
 	"proxyd/internal/proxy/node"
 	"proxyd/internal/proxy/pool"
 	"proxyd/internal/proxy/routing"
+	"proxyd/internal/proxy/tscompat"
 )
 
 // Assignment 是端口到节点的映射（internal/pool 定义的别名）。
@@ -226,7 +227,12 @@ func generate(cfg *config.Config, assigns []Assignment, nodes []*node.Node, impo
 	if cfg.ExternalUI != "" {
 		m["external-ui"] = cfg.ExternalUI
 	}
+	tsCompat := !cfg.TailscaleCompat.Disabled
 	dnsConfig := resolveDNSConfig(cfg)
+	if dnsConfig != nil && tsCompat {
+		// 手写 dns 与预设一视同仁：控制服务器域名因安装而异，靠 control-hosts 与运行时探测补齐。
+		dnsConfig = tscompat.MergeDNS(dnsConfig, tailscaleHosts(cfg))
+	}
 	if dnsConfig != nil {
 		m["dns"] = dnsConfig
 	}
@@ -234,6 +240,9 @@ func generate(cfg *config.Config, assigns []Assignment, nodes []*node.Node, impo
 	// 因此在本地副本上再次补默认值，既保证 mihomo 收到合法 stack，也不修改调用方配置。
 	tunConfig := cfg.TUN.Clone()
 	tunConfig.ApplyDefaults()
+	if tunConfig.Enable && tsCompat {
+		tunConfig.Extra = tscompat.MergeTUNExclude(tunConfig.Extra)
+	}
 	m["tun"] = tunConfig
 	if cfg.GeoXUrl != nil {
 		m["geox-url"] = cfg.GeoXUrl
@@ -429,13 +438,19 @@ func generate(cfg *config.Config, assigns []Assignment, nodes []*node.Node, impo
 	//
 	// 这里同时记录每条规则的来源（ruleEntries）：来源只存在于生成阶段，最终配置里没有
 	// 任何字段可以反推它，控制台「当前生效规则」直接消费这份标注。
-	ruleEntries := make([]RuleEntry, 0, len(cfg.CustomRules)+len(imported)+len(planRules)+len(cfg.Rules)+len(planFallbackRules)+2)
+	ruleEntries := make([]RuleEntry, 0, len(cfg.CustomRules)+len(imported)+len(planRules)+len(cfg.Rules)+len(planFallbackRules)+5)
 	// 开启 TUN 时把 proxyd 自身进程标记为 DIRECT，避免内嵌 tailcat 的 STUN、
 	// WireGuard UDP 打洞包与 DERP 中继连接被本机 TUN 劫持进代理节点，导致直连失败或 TCP-over-TCP 卡顿。
 	if tunConfig.Enable && !cfg.Remote.Disabled {
 		ruleEntries = appendRuleEntries(ruleEntries, RuleSourceBuiltin, []string{selfProcessDirectRule()})
 	}
 	ruleEntries = appendRuleEntries(ruleEntries, RuleSourceCustom, cfg.CustomRules)
+	// Tailscale 网段直连排在用户自定义规则之后：用户若刻意把 100.64.0.0/10 交给某个出站
+	// （如 tailscale 类型节点），其意图优先；排在规则源与订阅之前，避免被第三方规则带进代理。
+	// 仅在 TUN 开启或本机确实在用 Tailscale 时注入，未使用 Tailscale 的配置保持不变。
+	if tsCompat && (tunConfig.Enable || tailscaleHosts(cfg).InUse()) {
+		ruleEntries = appendRuleEntries(ruleEntries, RuleSourceBuiltin, tscompat.DirectRules(tunConfig.Enable))
+	}
 	ruleEntries = appendRuleEntries(ruleEntries, RuleSourceRuleURL, imported)
 	ruleEntries = appendRuleEntries(ruleEntries, RuleSourceSubscription, planRules)
 	if cfg.AdBlock.Enable {
@@ -746,6 +761,13 @@ func resolveGroupMembersFromNodes(g config.NodeGroup, nodes []*node.Node, nodeSe
 		}
 	}
 	return members
+}
+
+// tailscaleHosts 汇总用户配置与运行时探测到的控制服务器、MagicDNS 后缀。
+func tailscaleHosts(cfg *config.Config) tscompat.Hosts {
+	tc := cfg.TailscaleCompat
+	controls := append(append([]string(nil), tc.ControlHosts...), tc.DetectedControlHosts...)
+	return tscompat.Hosts{ControlHosts: controls, MagicDNSSuffixes: append([]string(nil), tc.DetectedMagicDNSSuffixes...)}
 }
 
 // hasGeoRules 判断规则里是否含 GEOSITE/GEOIP。

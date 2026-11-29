@@ -113,6 +113,8 @@ type App struct {
 	excludeRe   *regexp.Regexp
 	proxyResume chan struct{} // 恢复代理后通知主循环仅重测缓存节点，缓冲合并重复请求。
 	refreshing  sync.Mutex    // 保证刷新流水线串行执行
+	// tsCompat 是本机 Tailscale 客户端的运行时探测结果（见 proxy_tscompat.go）。
+	tsCompat tsCompatState
 	// subOps 按订阅名串行化单订阅的刷新/测速：同一订阅的操作排队，不同订阅的
 	// 慢速阶段（拉取、检测）可以并行，只有提交阶段才获取 refreshing 全局锁。
 	// subOpMu 只保护该表的懒初始化，不覆盖操作本身。
@@ -542,13 +544,17 @@ func (a *App) Run(ctx context.Context) error {
 	// 清理已删除订阅遗留的路由导入 sidecar；在快照恢复之前执行，避免启动阶段读到
 	// 不再对应任何订阅的规则集引用记录。
 	a.pruneOrphanImportSidecars()
+	// 首次应用配置前先探测本机 tailscaled，使启动后的第一版配置就包含其控制服务器。
+	a.detectTailscale(runCtx)
 	startupErr := a.restoreSnapshot()
 	a.startRemote()
 	// 远程维护与代理健康调度隔离，节点测速不能拖延开机网络恢复后的重试或授权清扫。
 	remoteDone := make(chan struct{})
 	go func() { defer close(remoteDone); a.maintainRemote(runCtx) }()
+	tsDone := make(chan struct{})
+	go func() { defer close(tsDone); a.maintainTailscaleCompat(runCtx) }()
 	// 先取消并等待维护退出，再执行前面登记的 Shutdown，避免关机后重新打开监听。
-	defer func() { cancel(); <-remoteDone }()
+	defer func() { cancel(); <-remoteDone; <-tsDone }()
 	if startupErr != nil {
 		// TUN 配置要求全局接管系统路由；如果首次应用后 listener 仍未生效，继续以
 		// “看似开启、实际关闭”的状态运行会造成流量泄漏，因此把启动失败上抛给 CLI。

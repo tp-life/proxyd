@@ -139,6 +139,7 @@ func (c *Config) Clone() *Config {
 	out.RuleProviders = cloneConfigMap(c.RuleProviders)
 	out.DNS = cloneConfigMap(c.DNS)
 	out.TUN = c.TUN.Clone()
+	out.TailscaleCompat = c.TailscaleCompat.Clone()
 	if c.CheckUpdates != nil {
 		enabled := *c.CheckUpdates
 		out.CheckUpdates = &enabled
@@ -562,6 +563,9 @@ type Config struct {
 	Secret                    string         `yaml:"secret,omitempty"`
 	ExternalUI                string         `yaml:"external-ui,omitempty"`
 	LogLevel                  string         `yaml:"log-level"` // silent|error|warning|info|debug, default info
+
+	// TailscaleCompat 与本机 Tailscale/Headscale 客户端共存的兼容项（默认开启，见 config/proxy.go）。
+	TailscaleCompat TailscaleCompatConfig `yaml:"tailscale-compat,omitempty" json:"tailscale_compat"`
 
 	// APIListen is proxyd's own API (port mapping table). Default 127.0.0.1:19091.
 	// Kept separate from external-controller because mihomo's router cannot be extended.
@@ -1015,6 +1019,9 @@ func (c *Config) validate(allowMissingAPISecret bool) error {
 	tunConfig := c.TUN.Clone()
 	tunConfig.ApplyDefaults()
 	if err := tunConfig.Validate(); err != nil {
+		return err
+	}
+	if err := c.TailscaleCompat.Validate(); err != nil {
 		return err
 	}
 	seenRU := map[string]bool{}

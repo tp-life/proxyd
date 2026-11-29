@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 )
 
 func writeTemp(t *testing.T, body string) string {
@@ -1074,5 +1076,27 @@ func TestAdBlockClone(t *testing.T) {
 	cloned.AdBlock.Enable = false
 	if !cfg.AdBlock.Enable {
 		t.Error("Clone 与原配置共享了 AdBlock 状态")
+	}
+}
+
+// TestTailscaleCompatYAMLOmitsRuntimeFields 验证运行时探测结果不落盘，默认配置不写出空段。
+func TestTailscaleCompatYAMLOmitsRuntimeFields(t *testing.T) {
+	var c Config
+	c.TailscaleCompat.DetectedControlHosts = []string{"detected.example"}
+	c.TailscaleCompat.DetectedMagicDNSSuffixes = []string{"tailnet.example"}
+	b, err := yaml.Marshal(&c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "tailscale-compat") || strings.Contains(string(b), "detected.example") {
+		t.Fatalf("运行时探测结果不应写入配置:\n%s", b)
+	}
+	c.TailscaleCompat.ControlHosts = []string{"hs.example.com"}
+	b, _ = yaml.Marshal(&c)
+	if !strings.Contains(string(b), "control-hosts:") || strings.Contains(string(b), "detected.example") {
+		t.Fatalf("control-hosts 应落盘且不含探测值:\n%s", b)
+	}
+	if err := (TailscaleCompatConfig{ControlHosts: []string{"bad host"}}).Validate(); err == nil {
+		t.Fatal("含空白的 control-hosts 应校验失败")
 	}
 }

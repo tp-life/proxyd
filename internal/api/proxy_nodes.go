@@ -68,6 +68,9 @@ type Overview struct {
 	Nodes           []NodeEntry           `json:"nodes"`
 	CustomRules     []string              `json:"custom_rules"`
 	Groups          []GroupEntry          `json:"groups"`
+
+	// TailscaleCompat 是与本机 Tailscale/Headscale 共存的兼容配置与探测结果。
+	TailscaleCompat app.TailscaleCompatStatus `json:"tailscale_compat"`
 }
 
 // handleOverview 聚合应用内存快照，返回控制台一次轮询所需的完整只读状态。
@@ -106,6 +109,7 @@ func (s *Server) handleOverview(w http.ResponseWriter, _ *http.Request) {
 		TUN:                s.app.TUNStatus(),
 		DNSPreset:          cfg.DNSPreset,
 		DNSCustom:          len(cfg.DNS) > 0,
+		TailscaleCompat:    s.app.TailscaleCompatStatus(),
 		Version:            s.app.VersionStatus(),
 		Autostart:          autostartRuntime.Enabled,
 		AutostartRuntime:   autostartRuntime,

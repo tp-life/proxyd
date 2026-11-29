@@ -155,6 +155,9 @@ func (a *App) applyConfigLocked(cfg *config.Config, assigns []pool.Assignment, i
 	// 也是进程 RSS 高水位的主要来源。
 	// 字节比较是可靠的：配置由固定结构的 map 序列化，yaml.v3 对 map 键排序，相同输入
 	// 必然得到相同输出（见 core.BuildWithState 的文档契约）。
+	// 运行时探测结果只进入本次生成副本，不写回 a.cfg、也不落盘。
+	cfg = cfg.Clone()
+	a.applyTailscaleDetected(cfg)
 	built, err := core.BuildWithRouting(cfg, assigns, a.Nodes(), imported, selected, plan)
 	if err != nil {
 		return fmt.Errorf("generate mihomo config: %w", err)

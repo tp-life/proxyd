@@ -346,6 +346,27 @@ tun:
 
 `dns-hijack` 只负责把指定 DNS 流量交给 mihomo，实际解析策略由顶层 DNS 配置决定。`dns-preset` 提供 `off|fake-ip|redir-host` 三档，TUN 开启且未配置 DNS 时 Web 会建议 `fake-ip`；手写 `dns:` 会完整透传并拥有最高优先级。`off` 且没有手写 DNS 时沿用系统 DNS，是否劫持以及解析效果取决于系统和 mihomo 当前配置。
 
+#### 与 Tailscale / Headscale 共存（tailscale-compat）
+
+tailscaled 自己发出的连接带 fwmark，会绕过 mihomo TUN 直接走物理网卡。如果控制服务器域名被 fake-ip 解析成 `198.18.x.x`，握手就会发往一个公网上不存在的地址，表现为 `tailscale up` 一直无响应。`tailscale-compat` 默认开启，生成配置时自动做以下处理：
+
+- **fake-ip 例外**：`+.tailscale.com`、`+.tailscale.io`、`+.ts.net`，加上控制服务器与 MagicDNS 后缀，都返回真实 IP。手写 `dns:` 同样会补齐，已有条目保留且不重复。`fake-ip-filter-mode` 为 `whitelist` 或 `rule` 时不改动 `fake-ip-filter`，因为这两种模式下条目的含义或语法不同。
+- **MagicDNS**：在 `nameserver-policy` 中把 `+.<后缀>` 交给 `100.100.100.100`。用户已为同一个键配置的策略优先。
+- **TUN**：开启时在 `route-exclude-address` 追加 `100.64.0.0/10` 与 `fd7a:115c:a1e0::/48`。
+- **规则**：TUN 开启或本机在用 Tailscale 时，在 `custom-rules` 之后插入 Tailscale 网段 `DIRECT`；TUN 下另外插入 `PROCESS-NAME,tailscaled,DIRECT`。
+
+控制服务器因安装而异（官方或任意自建 Headscale 域名），MagicDNS 后缀也一样，所以不写死，来源有两个：
+
+1. **自动探测**：启动时及之后每 15 秒，通过本机 `tailscale debug prefs` / `tailscale status --json` 读取当前的 `ControlURL` 与 MagicDNS 后缀，变化时热更新。首次执行 `tailscale up --login-server <地址>` 时，地址会先写入 prefs，所以即使登录正卡在 fake-ip 上，最多约 15 秒后也会被探测到并自动恢复。
+2. **`control-hosts`**：手动补充，适用于本机没有 tailscale CLI、关闭了探测，或者希望首次登录前就生效的情况。
+
+```yaml
+tailscale-compat:
+  control-hosts: [hs.example.com]   # 可写域名或 URL
+  # disable-detect: true            # 不调用本机 tailscale CLI
+  # disabled: true                  # 完全关闭兼容项
+```
+
 ## 六、规则与代理模式
 
 主端口（默认 41999）支持三种模式，与 Clash 语义一致：

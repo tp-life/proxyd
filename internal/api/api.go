@@ -126,6 +126,7 @@ func (s *Server) Start() error {
 	s.registerProxySubscriptionRoutes(mux)
 	s.registerProxyNodeRoutes(mux)
 	s.registerProxyTailscaleRoutes(mux)
+	s.registerProxyTailscaleCompatRoutes(mux)
 	s.registerProxyOpenVPNRoutes(mux)
 	s.registerProxyRuleRoutes(mux)
 	s.registerProxyAdBlockRoutes(mux)

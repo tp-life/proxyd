@@ -1,5 +1,5 @@
 /** 代理设置页仅管理 proxy 上下文的入口、解析与网络接管。 */
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { ArrowRightLeft } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ConfirmDialog } from "@/components/ui/dialog";
@@ -59,6 +59,15 @@ const SETTINGS_HELP = {
     ],
     note: "修改接管方式可能短暂影响现有连接；操作前请确认主端口和规则配置可用。",
   },
+  tailscale: {
+    heading: "Tailscale / Headscale 兼容做了什么",
+    paragraphs: [
+      "tailscaled 自己的连接会绕过 TUN 直接走物理网卡。如果控制服务器域名被 Fake IP 解析成 198.18.x.x，握手会发往一个不存在的地址，表现为 tailscale up 一直无响应。",
+      "开启后：官方域名、下方列表中的域名以及自动探测到的控制服务器与 MagicDNS 后缀，在 Fake IP 下都返回真实 IP；MagicDNS 后缀交给 100.100.100.100 解析；TUN 不接管 Tailscale 网段；Tailscale 网段规则直连。",
+      "控制服务器因人而异（官方或任意自建 Headscale），自动探测每 15 秒读取一次本机 tailscaled 的当前设置。本机没有 tailscale 命令、关闭了探测，或希望首次登录前就生效时，在列表中手动添加域名。",
+    ],
+    note: "手写 dns 段同样会补齐这些例外；fake-ip-filter-mode 为 whitelist 或 rule 时不会改动 fake-ip-filter。",
+  },
   lanShare: {
     heading: "局域网共享是什么",
     paragraphs: [
@@ -68,6 +77,108 @@ const SETTINGS_HELP = {
     note: "代理数据面没有访问认证：开启期间同网段任何人都能使用你的代理并消耗订阅流量，请仅在可信网络中开启。",
   },
 };
+
+/** parseHostLines 把多行/逗号分隔的输入拆成去空白的条目；text 为 string，返回 string[]。 */
+function parseHostLines(text) {
+  return text.split(/[\n,]+/).map((line) => line.trim()).filter(Boolean);
+}
+
+/**
+ * TailscaleCompatSetting 编辑 tailscale-compat：开关、自动探测与额外控制服务器域名。
+ * 参数：compat 为 overview.tailscale_compat，onPost 为父组件提交函数；返回 JSX。
+ * 错误：域名格式由服务端校验并整体拒绝，失败时保留未保存的输入供修改。
+ */
+function TailscaleCompatSetting({ compat, onPost }) {
+  const saved = compat?.control_hosts || [];
+  const savedKey = saved.join("\n");
+  const [draft, setDraft] = useState(savedKey);
+  const [dirty, setDirty] = useState(false);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (!dirty) setDraft(savedKey);
+  }, [savedKey, dirty]);
+
+  if (!compat) return null;
+  const enabled = compat.enabled;
+  const detectEnabled = compat.detect_enabled;
+  const detectedHosts = compat.detected_control_hosts || [];
+  const detectedSuffixes = compat.detected_magicdns_suffixes || [];
+  const draftHosts = parseHostLines(draft).map((h) => h.toLowerCase());
+
+  /** submit 以完整配置提交；hosts 为 string[]，返回 Promise<boolean>。 */
+  async function submit(next, message) {
+    setSaving(true);
+    const ok = await onPost("/api/tailscale-compat", { enabled, detect_enabled: detectEnabled, control_hosts: saved, ...next }, message);
+    setSaving(false);
+    return ok;
+  }
+
+  async function saveHosts() {
+    if (await submit({ control_hosts: parseHostLines(draft) }, "Tailscale 控制服务器列表已保存")) setDirty(false);
+  }
+
+  function pinDetected(host) {
+    setDirty(true);
+    setDraft((prev) => (prev.trim() ? `${prev.trimEnd()}\n${host}` : host));
+  }
+
+  return (
+    <section className="setting-row">
+      <SettingTitle title="Tailscale 兼容" detail="让本机 Tailscale / Headscale 客户端与 TUN、Fake IP 共存" help={SETTINGS_HELP.tailscale} />
+      <div className="setting-control">
+        <div className="switch-stack grid">
+          <UISwitch checked={enabled} disabled={saving} label="启用 Tailscale 兼容" onCheckedChange={(value) => submit({ enabled: value }, value ? "Tailscale 兼容已开启" : "Tailscale 兼容已关闭")} />
+          <UISwitch checked={detectEnabled} disabled={saving || !enabled} label="自动探测本机 tailscaled" onCheckedChange={(value) => submit({ detect_enabled: value }, value ? "已开启自动探测" : "已关闭自动探测")} />
+        </div>
+        {enabled && detectEnabled && (
+          detectedHosts.length || detectedSuffixes.length ? (
+            <div className="grid gap-1.5 text-xs">
+              <p className="permission-note ok">已探测到本机 Tailscale 配置，自动生效中</p>
+              {detectedHosts.map((host) => (
+                <div key={host} className="flex flex-wrap items-center gap-2">
+                  <span className="text-muted-foreground">控制服务器</span>
+                  <code className="mono-input px-1.5 py-0.5">{host}</code>
+                  {!draftHosts.includes(host) && (
+                    <Button size="sm" variant="ghost" type="button" onClick={() => pinDetected(host)} title="加入下方列表，tailscaled 未运行或探测不可用时仍生效">
+                      固定到列表
+                    </Button>
+                  )}
+                </div>
+              ))}
+              {detectedSuffixes.map((suffix) => (
+                <div key={suffix} className="flex flex-wrap items-center gap-2">
+                  <span className="text-muted-foreground">MagicDNS</span>
+                  <code className="mono-input px-1.5 py-0.5">{suffix}</code>
+                </div>
+              ))}
+            </div>
+          ) : (
+            <p className="permission-note warn">未探测到本机 Tailscale（未安装、未运行或尚未设置控制服务器），可在下方手动添加域名</p>
+          )
+        )}
+        <Field label="额外控制服务器域名" hint="每行一个，可填域名或 URL，例如 hs.example.com 或 https://hs.example.com；官方 tailscale.com / ts.net 已内置">
+          <textarea
+            aria-label="额外控制服务器域名"
+            className="mono-input min-h-24 w-full border-2 border-ink bg-card p-2 text-xs"
+            disabled={!enabled || saving}
+            placeholder={"hs.example.com\nhttps://remote.example.org"}
+            value={draft}
+            onChange={(event) => {
+              setDraft(event.target.value);
+              setDirty(true);
+            }}
+          />
+        </Field>
+        <div className="flex items-center gap-2">
+          <Button className="form-submit" type="button" disabled={!enabled || !dirty || saving} onClick={saveHosts}>保存域名</Button>
+          {dirty && (
+            <Button type="button" variant="ghost" disabled={saving} onClick={() => { setDraft(savedKey); setDirty(false); }}>放弃修改</Button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}
 
 // isLoopbackListen 判断 listen 是否为本机回环地址；空值按默认 127.0.0.1 处理。
 function isLoopbackListen(addr) {
@@ -191,7 +302,7 @@ export function ProxySettingsPage({ forms, overview, onForm, onPost }) {
           <span>02</span>
           <div>
             <h2 id="settings-network-title">本机网络</h2>
-            <p>配置代理 DNS、系统代理与 TUN。</p>
+            <p>配置代理 DNS、Tailscale 兼容、系统代理与 TUN。</p>
           </div>
         </div>
         <div className="settings-grid">
@@ -216,6 +327,7 @@ export function ProxySettingsPage({ forms, overview, onForm, onPost }) {
               {!overview.dns_custom && overview.tun?.enabled && overview.dns_preset === "off" && <p className="permission-note warn">TUN 已开启，建议选择 Fake IP</p>}
             </div>
           </section>
+          <TailscaleCompatSetting compat={overview.tailscale_compat} onPost={onPost} />
           <section className="setting-row">
             <SettingTitle title="本机接管" detail="这些开关会修改当前设备的网络集成状态" help={SETTINGS_HELP.takeover} />
             <div className="setting-control switch-stack">

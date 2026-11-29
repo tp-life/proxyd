@@ -525,3 +525,53 @@ func (c *Config) CheckRuleURL(ru RuleURL) error {
 	}
 	return nil
 }
+
+// TailscaleCompatConfig 控制与本机 Tailscale / Headscale 客户端共存的兼容项，默认开启。
+//
+// 开启时生成配置会：fake-ip 黑名单模式下让官方控制域名、control-hosts 与本机探测到的控制服务器
+// 及 MagicDNS 后缀返回真实 IP；MagicDNS 后缀交给 100.100.100.100 解析；TUN 排除 Tailscale 网段；
+// 规则前置 Tailscale 网段（以及 TUN 下的 tailscaled 进程）直连。零值即开启，兼容既有配置。
+type TailscaleCompatConfig struct {
+	// Disabled 为 true 时完全不注入任何兼容项。
+	Disabled bool `yaml:"disabled,omitempty" json:"disabled"`
+	// ControlHosts 是额外的控制服务器域名（自建 Headscale 等），可写域名或 URL。
+	// 本机 tailscaled 当前使用的控制服务器会被自动探测，这里用于探测不到的场景
+	// （如 tailscale CLI 不可用，或希望在首次 `tailscale up` 之前就生效）。
+	ControlHosts []string `yaml:"control-hosts,omitempty" json:"control_hosts"`
+	// DisableDetect 为 true 时不调用本机 tailscale CLI 自动探测。
+	DisableDetect bool `yaml:"disable-detect,omitempty" json:"disable_detect"`
+
+	// DetectedControlHosts / DetectedMagicDNSSuffixes 是运行时探测结果，仅用于生成配置，不落盘。
+	DetectedControlHosts     []string `yaml:"-" json:"-"`
+	DetectedMagicDNSSuffixes []string `yaml:"-" json:"-"`
+}
+
+// IsZero 只按会落盘的字段判断零值，使 yaml omitempty 不因运行时探测结果写出空段。
+func (t TailscaleCompatConfig) IsZero() bool {
+	return !t.Disabled && !t.DisableDetect && len(t.ControlHosts) == 0
+}
+
+// Clone 复制兼容配置，切片不与源共享。
+func (t TailscaleCompatConfig) Clone() TailscaleCompatConfig {
+	out := t
+	out.ControlHosts = append([]string(nil), t.ControlHosts...)
+	out.DetectedControlHosts = append([]string(nil), t.DetectedControlHosts...)
+	out.DetectedMagicDNSSuffixes = append([]string(nil), t.DetectedMagicDNSSuffixes...)
+	return out
+}
+
+// Validate 检查 control-hosts 条目非空且不含空白或分隔符。
+//
+// 返回值：error，存在空条目或明显非法字符时返回，否则为 nil。
+func (t TailscaleCompatConfig) Validate() error {
+	for i, h := range t.ControlHosts {
+		h = strings.TrimSpace(h)
+		if h == "" {
+			return fmt.Errorf("tailscale-compat.control-hosts[%d]: 不能为空", i)
+		}
+		if strings.ContainsAny(h, " \t,;'\"") {
+			return fmt.Errorf("tailscale-compat.control-hosts[%d]: %q 不是合法的域名或 URL", i, h)
+		}
+	}
+	return nil
+}

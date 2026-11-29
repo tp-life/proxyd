@@ -168,6 +168,7 @@ PORT   NODE              SUBSCRIPTION   DELAY
 - `system-proxy`：true 时 serve 启动即把系统代理指向主端口，退出自动恢复
 - `tun`：完整透传 mihomo TUN 段；默认关闭，`stack: system`、自动路由/出口识别、劫持 `0.0.0.0:53`，可通过 Web 或 `proxyd tun` 热切换
 - `dns-preset`：`off | fake-ip | redir-host`，默认 off；配置了手写 `dns:` 时整段优先于预设
+- `tailscale-compat`：与本机 Tailscale / Headscale 客户端共存，默认开启。自动探测本机 tailscaled 的控制服务器与 MagicDNS 后缀（也可用 `control-hosts` 补充），让它们在 fake-ip 下返回真实 IP；TUN 排除 Tailscale 网段；Tailscale 网段规则直连
 - `desktop`：远程桌面服务端口与客户端连接档案；是否开放仍以 `remote.serve` 为唯一事实来源，连接档案只引用 `remote.remotes` 名称且不保存密码
 - `mode`：`rule | global | direct`
 - `custom-rules`：追加式自定义规则，生成时前置到 `rules` 之前（如 `DOMAIN-SUFFIX,example.com,DIRECT`，策略可填节点名/分组名）

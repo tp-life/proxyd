@@ -86,6 +86,11 @@ api-listen: 127.0.0.1:19091            # proxyd 自有 API + 内嵌 React Web �
 #     subscription: manual
 
 # dns-preset: off              # off | fake-ip | redir-host；TUN 建议 fake-ip
+# tailscale-compat:            # 与本机 Tailscale / Headscale 客户端共存，默认开启（零配置即可）
+#   disabled: false            # true 则不注入任何兼容项
+#   control-hosts:             # 额外的控制服务器域名；本机 tailscaled 当前使用的会自动探测
+#     - hs.example.com
+#   disable-detect: false      # true 则不调用本机 tailscale CLI 探测
 # dns:                         # 可选，透传 mihomo dns 配置；存在时优先于 dns-preset
 #   enable: true
 #   enhanced-mode: fake-ip
