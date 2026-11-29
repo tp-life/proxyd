@@ -134,6 +134,8 @@ func (s *Server) Start() error {
 	s.registerProxyPortRoutes(mux)
 	// 系统与共享路由（system-proxy/tun/dns-preset/update-check/config/restart/autostart/logs/healthz）。
 	s.registerSystemRoutes(mux)
+	// 外部集成（dashbord）识别版本与能力。
+	s.registerMetaRoutes(mux)
 	s.registerModuleRoutes(mux)
 	s.registerConfigHistoryRoutes(mux)
 	s.registerDiagnosticRoutes(mux)
