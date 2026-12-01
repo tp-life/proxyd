@@ -44,12 +44,22 @@ func TestTailscaleEnrollmentTracker(t *testing.T) {
 		t.Fatalf("其它会话不应接收到 campone 的注册链接: %+v", other)
 	}
 
+	// 管理员批准后 tsnet 先进入 Starting，printAuthURLLoop 随即退出且不再打印 Running。
 	tracker.consumeEvent(mihomolog.Event{
 		LogLevel: mihomolog.INFO,
-		Payload:  "[Tailscale](campone) AuthLoop: state is Running; done",
+		Payload:  "[Tailscale](campone) AuthLoop: state is Starting; done",
 	})
 	item, _ = tracker.Snapshot("campone")
 	if item.State != TailscaleEnrollmentConnected {
 		t.Fatalf("批准后状态未进入 connected: %+v", item)
+	}
+
+	tracker.consumeEvent(mihomolog.Event{
+		LogLevel: mihomolog.INFO,
+		Payload:  "[Tailscale](other) AuthLoop: state is Running; done",
+	})
+	other, _ = tracker.Snapshot("other")
+	if other.State != TailscaleEnrollmentConnected {
+		t.Fatalf("Running 状态未进入 connected: %+v", other)
 	}
 }

@@ -32,8 +32,12 @@ const (
 	// 稳定提示前缀。必须先匹配该语义前缀，不能把 Tailscale DEBUG 日志中的控制面
 	// API 地址误当成用户需要打开的注册链接。
 	tailscaleLoginMessagePrefix = "To start this tsnet server, restart with TS_AUTHKEY set, or go to: "
-	// tailscaleRunningMessage 是 tsnet 完成交互认证并进入 Running 状态时输出的提示。
-	tailscaleRunningMessage = "AuthLoop: state is Running; done"
+	// tailscaleAuthLoopPrefix/Suffix 包围 tsnet printAuthURLLoop 退出时输出的 ipn 状态。
+	// 该循环在状态第一次离开 NeedsLogin/NoState 时就退出，管理员批准后通常先进入
+	// Starting（WireGuard 尚在建立）而非 Running，且之后不会再打印 Running，因此不能
+	// 只匹配 "state is Running"，否则批准后会永远停留在等待审批。
+	tailscaleAuthLoopPrefix = "AuthLoop: state is "
+	tailscaleAuthLoopSuffix = "; done"
 )
 
 // TailscaleEnrollmentSnapshot 是一条可安全返回管理面的内存注册状态。
@@ -227,9 +231,19 @@ func (t *tailscaleEnrollmentTracker) consumePayload(payload string) {
 		}
 		message := strings.TrimPrefix(payload, prefix)
 		switch {
-		case strings.Contains(message, tailscaleRunningMessage):
-			item.State = TailscaleEnrollmentConnected
-			item.Message = "已加入 Tailnet，mihomo Tailscale 出站正在运行"
+		case strings.HasPrefix(message, tailscaleAuthLoopPrefix):
+			state := strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(message, tailscaleAuthLoopPrefix)), tailscaleAuthLoopSuffix)
+			switch state {
+			case "Running", "Starting":
+				item.State = TailscaleEnrollmentConnected
+				item.Message = "已加入 Tailnet，mihomo Tailscale 出站正在运行"
+			case "NeedsMachineAuth":
+				item.State = TailscaleEnrollmentWaiting
+				item.Message = "已登录，等待控制面管理员授权本设备"
+			default:
+				item.State = TailscaleEnrollmentError
+				item.Message = fmt.Sprintf("Tailscale 认证结束，但状态为 %s", state)
+			}
 		case strings.HasPrefix(message, tailscaleLoginMessagePrefix):
 			loginURL, authID, ok := parseTailscaleRegistrationURL(message)
 			if !ok {
